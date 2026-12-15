@@ -27,12 +27,14 @@ final class DataStore: ObservableObject {
     private static let hiddenCategoriesKey = "hiddenFestivalCategories"
     private static let selectedCalendarsKey = "selectedFestivalCalendars"
     private static let categoriesMigrationKey = "festivalCategoriesVersion"
+    private static let showUpcomingSectionKey = "showUpcomingSection"
 
     @Published private(set) var data = CalendarData()
     @Published private(set) var holidays: HolidayData?
     @Published private(set) var customEvents: [CustomEvent] = []
     @Published private(set) var hiddenCategories: Set<FestivalCategory> = []
     @Published private(set) var selectedCalendars: Set<FestivalCalendar> = []
+    @Published private(set) var showUpcomingSection = true
 
     let supportDirectory: URL
     private let defaults: UserDefaults
@@ -64,6 +66,7 @@ final class DataStore: ObservableObject {
         }
         selectedCalendars = Set((defaults.stringArray(forKey: Self.selectedCalendarsKey) ?? [])
             .compactMap(FestivalCalendar.init))
+        showUpcomingSection = defaults.object(forKey: Self.showUpcomingSectionKey) as? Bool ?? true
         loadHolidays()
         loadCustomEvents()
         rebuild()
@@ -147,6 +150,14 @@ final class DataStore: ObservableObject {
             guard let (content, remote) = try? await fetchRemoteHolidays(), remote.isNewer(than: holidays) else { return }
             try? saveHolidays(content)
         }
+    }
+
+    // MARK: - 显示设置
+
+    func setShowUpcomingSection(_ visible: Bool) {
+        guard showUpcomingSection != visible else { return }
+        showUpcomingSection = visible
+        defaults.set(visible, forKey: Self.showUpcomingSectionKey)
     }
 
     // MARK: - 内置节日

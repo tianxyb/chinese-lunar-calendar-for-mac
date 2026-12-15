@@ -9,7 +9,7 @@ import SwiftUI
 final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let calendarMenu = NSMenu(title: "万年历")
-    private lazy var hostingView = NSHostingView(rootView: CalendarView(model: model, menu: menu))
+    private lazy var hostingView = NSHostingView(rootView: CalendarView(model: model, menu: menu, store: store))
     private var isMenuOpen = false
     private let store: DataStore
     private let model: CalendarViewModel
@@ -52,7 +52,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         traceSession("init")
 
         // NSMenuItem 按 view.frame 布局；跟踪期间也同步 SwiftUI 内容的尺寸变化。
-        layoutObserver = model.objectWillChange.sink { [weak self] _ in
+        layoutObserver = model.objectWillChange.merge(with: store.objectWillChange).sink { [weak self] _ in
             RunLoop.main.perform(inModes: [.common]) { [weak self] in
                 MainActor.assumeIsolated { self?.resizeCalendarView() }
             }
@@ -136,6 +136,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
     }
 
     private func resizeCalendarView() {
+        hostingView.layoutSubtreeIfNeeded()
         let size = hostingView.fittingSize
         guard size.width > 0, size.height > 0 else { return }
         let rounded = NSSize(width: ceil(size.width), height: ceil(size.height))

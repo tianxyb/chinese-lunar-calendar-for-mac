@@ -20,7 +20,7 @@ enum Snapshot {
                                      data: DataStore.shared.data))
         }
         for (name, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
-            let view = NSHostingView(rootView: CalendarView(model: model, menu: AppMenu())
+            let view = NSHostingView(rootView: CalendarView(model: model, menu: AppMenu(), store: DataStore.shared)
                 .background(Color(nsColor: .windowBackgroundColor)))
             view.appearance = NSAppearance(named: appearance)
             view.frame.size = view.fittingSize
@@ -31,7 +31,7 @@ enum Snapshot {
             view.layoutSubtreeIfNeeded()
             RunLoop.current.run(until: Date().addingTimeInterval(0.2))
             save(view, to: dir.appendingPathComponent("calendar-\(name).png"))
-            let list = NSHostingView(rootView: CalendarView(model: model, menu: AppMenu()).upcomingList)
+            let list = NSHostingView(rootView: CalendarView(model: model, menu: AppMenu(), store: DataStore.shared).upcomingList)
             list.appearance = NSAppearance(named: appearance)
             list.frame.size = list.fittingSize
             let listWindow = NSWindow(contentRect: list.frame, styleMask: .borderless, backing: .buffered, defer: false)

@@ -54,6 +54,7 @@ enum Palette {
 struct CalendarView: View {
     @ObservedObject var model: CalendarViewModel
     let menu: AppMenu
+    @ObservedObject var store: DataStore
 
     static let cellSize = CGSize(width: 64, height: 50)
     private static let weekdays = Array("日一二三四五六").map(String.init)
@@ -80,7 +81,9 @@ struct CalendarView: View {
             grid
             DetailPanel(day: model.detailDay)
                 .padding(.top, 6)
-            upcomingSummary
+            if store.showUpcomingSection {
+                upcomingSummary
+            }
             Divider()
                 .padding(.top, 8)
             navigationBar
@@ -92,6 +95,13 @@ struct CalendarView: View {
         .contentShape(Rectangle())
         .overlay { activePanelOverlay }
         .overlay { upcomingOverlay }
+        .onChange(of: store.showUpcomingSection) { _, visible in
+            if !visible {
+                hoveredSummaryEvent = false
+                hoveredSummaryUpcoming = false
+                if upcomingPosition == .summary { upcomingPosition = nil }
+            }
+        }
         .onDisappear {
             activePanel = nil
             upcomingPosition = nil
@@ -459,7 +469,7 @@ struct CalendarView: View {
                 switch activePanel {
                 case .settings:
                     panelSurface {
-                        AppSettingsPanel(menu: menu) { self.activePanel = nil }
+                        AppSettingsPanel(menu: menu, store: store) { self.activePanel = nil }
                     }
                 case .year:
                     panelSurface { yearPickerPanel }

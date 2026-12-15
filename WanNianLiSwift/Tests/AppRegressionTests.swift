@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import LunarCore
 
@@ -59,6 +60,21 @@ struct AppRegressionTests {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }
         let store = DataStore(supportDirectory: directory, defaults: preferences)
+        check(store.showUpcomingSection, "接下来栏目在未保存设置时默认开启")
+        var dataChanges = 0
+        let displayObserver = store.$data.dropFirst().sink { _ in dataChanges += 1 }
+        store.setShowUpcomingSection(false)
+        check(!store.showUpcomingSection && preferences.object(forKey: "showUpcomingSection") as? Bool == false,
+              "关闭接下来栏目立即更新并保存设置")
+        check(!DataStore(supportDirectory: directory, defaults: preferences).showUpcomingSection,
+              "重新加载保留接下来栏目的关闭状态")
+        store.setShowUpcomingSection(true)
+        check(store.showUpcomingSection && preferences.object(forKey: "showUpcomingSection") as? Bool == true,
+              "重新开启接下来栏目立即更新并保存设置")
+        check(DataStore(supportDirectory: directory, defaults: preferences).showUpcomingSection,
+              "重新加载保留接下来栏目的开启状态")
+        check(dataChanges == 0, "接下来栏目显示开关不重建日历数据")
+        displayObserver.cancel()
         var event = CustomEvent(name: "Birthday", rule: .solar(month: 1, day: 1))
         try store.upsert(event)
         event.name = "Edited birthday"

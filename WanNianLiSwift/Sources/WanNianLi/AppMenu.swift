@@ -94,7 +94,7 @@ final class AppMenu: ObservableObject {
 /// NSMenu 跟踪期间不能再次弹出系统菜单，因此全部使用普通 SwiftUI 按钮和页内切换。
 struct AppSettingsPanel: View {
     @ObservedObject var menu: AppMenu
-    @ObservedObject var store = DataStore.shared
+    @ObservedObject var store: DataStore
     let onClose: () -> Void
     @State private var page = Page.main
     @State private var hoveredRow: String?
@@ -122,6 +122,9 @@ struct AppSettingsPanel: View {
             menu.setLaunchAtLogin(!menu.launchAtLogin)
         }
         appearanceRow
+        checkRow("显示接下来栏目", isOn: store.showUpcomingSection) {
+            store.setShowUpcomingSection(!store.showUpcomingSection)
+        }
         actionRow("显示节日", trailing: "chevron.right") { show(.festivals) }
         actionRow("自定义日期…") {
             onClose()

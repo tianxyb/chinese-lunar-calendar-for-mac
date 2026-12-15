@@ -6,9 +6,12 @@ import Foundation
 final class WindowTestDelegate: NSObject, NSApplicationDelegate {
     private var controller: StatusItemController?
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    private let suite = "window-regressions-" + UUID().uuidString
+    private lazy var preferences = UserDefaults(suiteName: suite)!
+    private lazy var store = DataStore(supportDirectory: directory, defaults: preferences)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        controller = StatusItemController(store: DataStore(supportDirectory: directory))
+        controller = StatusItemController(store: store)
         schedule(after: 60) { [self] in require(false, "窗口回归测试超时") }
         Task {
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -24,6 +27,7 @@ final class WindowTestDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func finishTests() {
+        preferences.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
         NSApp.terminate(nil)
     }
@@ -39,6 +43,7 @@ final class WindowTestDelegate: NSObject, NSApplicationDelegate {
     private func require(_ condition: @autoclosure () -> Bool, _ message: String) {
         guard condition() else {
             FileHandle.standardError.write(Data("失败：\(message)\n".utf8))
+            preferences.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: directory)
             exit(1)
         }
@@ -95,6 +100,46 @@ final class WindowTestDelegate: NSObject, NSApplicationDelegate {
         controller.testPrepareCalendarContent()
         require(model.year == model.today.year && model.month == model.today.month, "菜单打开前未回到今天")
         print("ok   系统菜单配置、SwiftUI 内容尺寸、导航边界和打开前回到今天")
+
+        let expandedSize = controller.testCalendarView.frame.size
+        let upcomingNames = model.upcoming.map(\.name)
+        store.setShowUpcomingSection(false)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        let collapsedSize = controller.testCalendarView.frame.size
+        require(collapsedSize.width == expandedSize.width && collapsedSize.height < expandedSize.height,
+                "关闭接下来栏目后尺寸未收起：展开=\(expandedSize)，收起=\(collapsedSize)")
+        store.setShowUpcomingSection(true)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        require(controller.testCalendarView.frame.size == expandedSize, "重新开启接下来栏目未恢复原尺寸")
+
+        schedule(after: 0.2) { [self] in
+            requireMenu(open: true, context: "栏目切换前")
+            guard let expandedWindowSize = controller.testMenuWindow?.frame.size else {
+                require(false, "栏目切换前菜单窗口不存在")
+                return
+            }
+            store.setShowUpcomingSection(false)
+            schedule(after: 0.2) { [self] in
+                requireMenu(open: true, context: "菜单跟踪期间关闭栏目")
+                require(controller.testCalendarView.frame.size == collapsedSize,
+                        "跟踪期间关闭栏目未同步内容尺寸：\(controller.testCalendarView.frame.size)")
+                require(model.upcoming.map(\.name) == upcomingNames && model.year == model.today.year
+                        && model.month == model.today.month, "显示开关改变了即将到来数据或当前月份")
+                require(controller.testMenuWindow?.frame.width == expandedWindowSize.width
+                        && (controller.testMenuWindow?.frame.height ?? expandedWindowSize.height) < expandedWindowSize.height,
+                        "跟踪期间关闭栏目未缩小菜单窗口或宽度发生变化")
+                store.setShowUpcomingSection(true)
+                schedule(after: 0.2) { [self] in
+                    requireMenu(open: true, context: "菜单跟踪期间重新开启栏目")
+                    require(controller.testCalendarView.frame.size == expandedSize, "跟踪期间开启栏目未恢复内容尺寸")
+                    require(controller.testMenuWindow?.frame.size == expandedWindowSize, "跟踪期间开启栏目未恢复菜单窗口")
+                    controller.testCancelMenu()
+                }
+            }
+        }
+        controller.testTrackMenu()
+        requireMenu(open: false, context: "栏目切换后取消跟踪")
+        print("ok   接下来栏目开关、宽高变化、即将到来数据保持和菜单跟踪期间尺寸同步")
 
         // 真正运行 NSMenu 跟踪循环，定时取消；不直接调用 willOpen / didClose 委托。
         // 这验证菜单本身的生命周期，不代表真实菜单栏按钮点击已通过。
