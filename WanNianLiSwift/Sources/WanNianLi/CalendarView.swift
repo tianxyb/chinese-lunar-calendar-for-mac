@@ -59,8 +59,7 @@ struct CalendarView: View {
     private static let weekdays = Array("日一二三四五六").map(String.init)
 
     @State private var hovered: Int?
-    @State private var showUpcomingAtTitle = false
-    @State private var showUpcomingAtSummary = false
+    @State private var upcomingPosition: UpcomingListPosition?
     @State private var hoveredUpcoming: String?
     @State private var hoveredTitleUpcoming = false
     @State private var hoveredCustomDates = false
@@ -71,6 +70,7 @@ struct CalendarView: View {
     @State private var yearPage = 0
 
     private enum CalendarPanel { case settings, year, month }
+    private enum UpcomingListPosition { case title, summary }
     private static let yearsPerPage = 12
 
     var body: some View {
@@ -91,12 +91,12 @@ struct CalendarView: View {
         .padding(.bottom, 4)
         .contentShape(Rectangle())
         .overlay { activePanelOverlay }
+        .overlay { upcomingOverlay }
         .onDisappear {
             activePanel = nil
+            upcomingPosition = nil
             hoveredSettings = false
             hovered = nil
-            showUpcomingAtTitle = false
-            showUpcomingAtSummary = false
             hoveredUpcoming = nil
             hoveredTitleUpcoming = false
             hoveredCustomDates = false
@@ -123,7 +123,6 @@ struct CalendarView: View {
                        onHover: { hoveredTitleUpcoming = $0 }) {
                 toggleUpcoming(atTitle: true)
             }
-            .popover(isPresented: $showUpcomingAtTitle, arrowEdge: .bottom) { upcomingList }
         }
         .overlay(alignment: .trailing) {
             iconButton(icon: "calendar.badge.plus", help: "自定义日期", isHovered: hoveredCustomDates,
@@ -148,13 +147,9 @@ struct CalendarView: View {
     }
 
     private func toggleUpcoming(atTitle: Bool) {
-        if atTitle {
-            showUpcomingAtSummary = false
-            showUpcomingAtTitle.toggle()
-        } else {
-            showUpcomingAtTitle = false
-            showUpcomingAtSummary.toggle()
-        }
+        let position: UpcomingListPosition = atTitle ? .title : .summary
+        activePanel = nil
+        upcomingPosition = upcomingPosition == position ? nil : position
     }
 
     private var upcomingSummary: some View {
@@ -194,7 +189,6 @@ struct CalendarView: View {
                        onHover: { hoveredSummaryUpcoming = $0 }) {
                 toggleUpcoming(atTitle: false)
             }
-            .popover(isPresented: $showUpcomingAtSummary, arrowEdge: .top) { upcomingList }
         }
         .font(.system(size: 12))
         .padding(.leading, 10)
@@ -225,22 +219,24 @@ struct CalendarView: View {
     }
 
     var upcomingList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("即将到来")
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.secondaryText)
                 .frame(maxWidth: .infinity)
+                .padding(.top, 12)
+                .padding(.bottom, 6)
             if model.upcoming.isEmpty {
                 Text("未来 90 天没有事件")
                     .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             } else {
-                VStack(spacing: 0) {
+                List {
                     ForEach(model.upcoming) { event in
                         Button {
                             model.select(event.day)
-                            showUpcomingAtTitle = false
-                            showUpcomingAtSummary = false
+                            upcomingPosition = nil
                         } label: {
                             HStack(spacing: 8) {
                                 Text(event.name)
@@ -276,20 +272,26 @@ struct CalendarView: View {
                                 .fill(hoveredUpcoming == event.id ? Palette.hovered : .clear))
                         }
                         .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                         .onHover { inside in
                             hoveredUpcoming = inside ? event.id : (hoveredUpcoming == event.id ? nil : hoveredUpcoming)
                         }
                         .help("查看\(event.name)的日期")
                     }
                 }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+                .frame(height: CGFloat(model.upcoming.count) * 36)
                 Text("显示未来 90 天内最多 6 项")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
             }
         }
-        .padding(14)
-        .frame(width: 450)
-        .background(Palette.background)
+        .frame(width: 448)
         .onDisappear { hoveredUpcoming = nil }
     }
 
@@ -442,6 +444,23 @@ struct CalendarView: View {
 
     // MARK: - 内嵌选择面板
 
+    @ViewBuilder private var upcomingOverlay: some View {
+        if let position = upcomingPosition {
+            ZStack {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { upcomingPosition = nil }
+                panelSurface { upcomingList }
+                    .padding(.horizontal, 8)
+                    .padding(.top, position == .title ? 42 : 0)
+                    .padding(.bottom, position == .summary ? 72 : 0)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: position == .title ? .topLeading : .bottomTrailing)
+            }
+        }
+    }
+
     @ViewBuilder private var activePanelOverlay: some View {
         if let activePanel {
             ZStack(alignment: activePanel == .settings ? .bottomLeading : .bottomTrailing) {
@@ -468,7 +487,7 @@ struct CalendarView: View {
 
     private func panelSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         content()
-            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.background))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.secondaryText.opacity(0.3)))
             .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
     }
@@ -554,6 +573,7 @@ struct CalendarView: View {
     }
 
     private func togglePanel(_ panel: CalendarPanel) {
+        upcomingPosition = nil
         if activePanel == panel {
             activePanel = nil
         } else {
