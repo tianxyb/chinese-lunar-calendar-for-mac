@@ -286,7 +286,10 @@ struct CalendarView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
-                .frame(height: CGFloat(model.upcoming.count) * 36)
+                // NSMenu 内嵌 List 的宿主视图会按面板顶部定位并截断底部命中区域，
+                // 增加等量高度再用负 padding 抵消占位，让最后一行完整响应悬停。
+                .frame(height: CGFloat(model.upcoming.count) * 36 + 32)
+                .padding(.bottom, -32)
                 Text("显示未来 90 天内最多 6 项")
                     .font(.system(size: 10))
                     .foregroundStyle(Palette.secondaryText)
@@ -429,7 +432,10 @@ struct CalendarView: View {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onTapGesture { upcomingPosition = nil }
+                    .onTapGesture {
+                        // 延迟移除遮罩，避免同步卸载视图导致主视图悬停追踪失效。
+                        DispatchQueue.main.async { upcomingPosition = nil }
+                    }
                 panelSurface { upcomingList }
                     .padding(.horizontal, 8)
                     .padding(.top, position == .title ? 42 : 0)
@@ -446,7 +452,9 @@ struct CalendarView: View {
                 Color.clear
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Rectangle())
-                    .onTapGesture { self.activePanel = nil }
+                    .onTapGesture {
+                        DispatchQueue.main.async { self.activePanel = nil }
+                    }
                     .padding(.bottom, 40)
                 switch activePanel {
                 case .settings:
