@@ -58,6 +58,12 @@ struct CalendarView: View {
     @State private var hoveredCustomDates = false
     @State private var hoveredSummaryEvent = false
     @State private var hoveredSummaryUpcoming = false
+    @State private var hoveredSettings = false
+    @State private var activePanel: CalendarPanel?
+    @State private var yearPage = 0
+
+    private enum CalendarPanel { case settings, year, month }
+    private static let yearsPerPage = 12
 
     var body: some View {
         VStack(spacing: 0) {
@@ -76,7 +82,10 @@ struct CalendarView: View {
         .padding(.top, 6)
         .padding(.bottom, 4)
         .background(Palette.background)
+        .overlay { activePanelOverlay }
         .onDisappear {
+            activePanel = nil
+            hoveredSettings = false
             hovered = nil
             showUpcomingAtTitle = false
             showUpcomingAtSummary = false
@@ -352,19 +361,24 @@ struct CalendarView: View {
 
     private var navigationBar: some View {
         HStack(spacing: 4) {
-            menu.button
+            Button { togglePanel(.settings) } label: {
+                Image(systemName: "gearshape")
+                    .frame(width: 22, height: 22)
+                    .background(RoundedRectangle(cornerRadius: 5)
+                        .fill(hoveredSettings || activePanel == .settings ? Palette.hovered : .clear))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("设置")
+            .onHover { hoveredSettings = $0 }
             Spacer(minLength: 0)
-            Picker("", selection: Binding(get: { model.year }, set: { model.setYear($0) })) {
-                ForEach(CalendarViewModel.years, id: \.self) { Text(String($0)).tag($0) }
+            selectorButton(title: String(model.year), width: 66, help: "选择年份", active: activePanel == .year) {
+                togglePanel(.year)
             }
-            .labelsHidden()
-            .frame(width: 66)
             Text("年")
-            Picker("", selection: Binding(get: { model.month }, set: { model.setMonth($0) })) {
-                ForEach(1...12, id: \.self) { Text(String($0)).tag($0) }
+            selectorButton(title: String(model.month), width: 48, help: "选择月份", active: activePanel == .month) {
+                togglePanel(.month)
             }
-            .labelsHidden()
-            .frame(width: 48)
             Text("月")
             Group {
                 navButton("上年", icon: "chevron.backward.2", help: "上一年 (←)") { model.moveYear(by: -1) }
@@ -394,6 +408,152 @@ struct CalendarView: View {
         }
         .fixedSize()
         .help(help)
+    }
+
+    private func selectorButton(title: String, width: CGFloat, help: String, active: Bool,
+                                action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            .padding(.horizontal, 5)
+            .frame(width: width, height: 22)
+            .background(RoundedRectangle(cornerRadius: 5).fill(active ? Palette.selected : Palette.panel))
+            .overlay(RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(active ? Palette.accent.opacity(0.7) : Palette.secondaryText.opacity(0.2)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    // MARK: - 内嵌选择面板
+
+    @ViewBuilder private var activePanelOverlay: some View {
+        if let activePanel {
+            ZStack(alignment: activePanel == .settings ? .bottomLeading : .bottomTrailing) {
+                Color.clear
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .onTapGesture { self.activePanel = nil }
+                    .padding(.bottom, 40)
+                switch activePanel {
+                case .settings:
+                    panelSurface {
+                        AppSettingsPanel(menu: menu) { self.activePanel = nil }
+                    }
+                case .year:
+                    panelSurface { yearPickerPanel }
+                case .month:
+                    panelSurface { monthPickerPanel }
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.bottom, 40)
+        }
+    }
+
+    private func panelSurface<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
+            .background(RoundedRectangle(cornerRadius: 10).fill(Palette.background))
+            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.secondaryText.opacity(0.3)))
+            .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
+    }
+
+    private var yearPickerPanel: some View {
+        let firstYear = CalendarViewModel.years.lowerBound
+        let lastYear = CalendarViewModel.years.upperBound
+        let pageStart = firstYear + yearPage * Self.yearsPerPage
+        let pageEnd = min(pageStart + Self.yearsPerPage - 1, lastYear)
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
+        return VStack(spacing: 8) {
+            HStack {
+                Button { yearPage -= 1 } label: {
+                    Image(systemName: "chevron.left")
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(yearPage == 0)
+                .opacity(yearPage == 0 ? 0.35 : 1)
+                .help("上一页")
+                Spacer()
+                Text("选择年份")
+                    .font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Button { yearPage += 1 } label: {
+                    Image(systemName: "chevron.right")
+                        .frame(width: 20, height: 20)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(pageEnd >= lastYear)
+                .opacity(pageEnd >= lastYear ? 0.35 : 1)
+                .help("下一页")
+            }
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(pageStart...pageEnd, id: \.self) { year in
+                    selectionButton(String(year), selected: year == model.year) {
+                        model.setYear(year)
+                        activePanel = nil
+                    }
+                }
+            }
+            Text("\(pageStart)–\(pageEnd) 年")
+                .font(.system(size: 10))
+                .foregroundStyle(Palette.secondaryText)
+        }
+        .padding(10)
+        .frame(width: 248)
+    }
+
+    private var monthPickerPanel: some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
+        return VStack(spacing: 8) {
+            Text("选择月份")
+                .font(.system(size: 12, weight: .semibold))
+            LazyVGrid(columns: columns, spacing: 4) {
+                ForEach(1...12, id: \.self) { month in
+                    selectionButton("\(month) 月", selected: month == model.month) {
+                        model.setMonth(month)
+                        activePanel = nil
+                    }
+                }
+            }
+        }
+        .padding(10)
+        .frame(width: 212)
+    }
+
+    private func selectionButton(_ title: String, selected: Bool,
+                                 action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Palette.selected : Palette.panel))
+                .overlay(RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(selected ? Palette.accent.opacity(0.7) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func togglePanel(_ panel: CalendarPanel) {
+        if activePanel == panel {
+            activePanel = nil
+        } else {
+            if panel == .year {
+                yearPage = (model.year - CalendarViewModel.years.lowerBound) / Self.yearsPerPage
+            }
+            activePanel = panel
+        }
     }
 }
 

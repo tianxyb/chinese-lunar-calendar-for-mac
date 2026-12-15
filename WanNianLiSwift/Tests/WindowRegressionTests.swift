@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import Foundation
 
 @MainActor
@@ -7,16 +8,32 @@ final class WindowTestDelegate: NSObject, NSApplicationDelegate {
     private let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        checkToggleState()
-        let store = DataStore(supportDirectory: directory)
-        controller = StatusItemController(store: store)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [self] in
-            require(false, "窗口回归测试超时")
-        }
+        controller = StatusItemController(store: DataStore(supportDirectory: directory))
+        schedule(after: 60) { [self] in require(false, "窗口回归测试超时") }
         Task {
             try? await Task.sleep(nanoseconds: 500_000_000)
-            await checkWindows()
+            await checkContentWindows()
+            if CommandLine.arguments.contains("--native-events") {
+                require(CGPreflightPostEventAccess(), "原生菜单栏事件测试需要系统鼠标注入权限；不会主动请求权限")
+                checkNativeWindows()
+            } else {
+                print("未执行真实菜单栏点击测试：--native-events 需要系统鼠标注入权限；程序性菜单跟踪不等同于按钮点击")
+                finishTests()
+            }
         }
+    }
+
+    private func finishTests() {
+        try? FileManager.default.removeItem(at: directory)
+        NSApp.terminate(nil)
+    }
+
+    private func schedule(after interval: TimeInterval, _ action: @escaping @MainActor () -> Void) {
+        let timer = Timer(timeInterval: interval, repeats: false) { _ in
+            MainActor.assumeIsolated { action() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        RunLoop.main.add(timer, forMode: .eventTracking)
     }
 
     private func require(_ condition: @autoclosure () -> Bool, _ message: String) {
@@ -27,241 +44,230 @@ final class WindowTestDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func sendClick(to window: NSWindow, at location: NSPoint,
-                           type: NSEvent.EventType = .leftMouseDown, count: Int = 1) {
-        let up: NSEvent.EventType = type == .rightMouseDown ? .rightMouseUp : .leftMouseUp
-        for eventType in [type, up] {
-            let event = NSEvent.mouseEvent(with: eventType, location: location, modifierFlags: [],
-                                          timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: window.windowNumber, context: nil,
-                                          eventNumber: count, clickCount: count, pressure: 1)!
-            NSApp.postEvent(event, atStart: false)
-        }
-    }
 
-    private func sendButtonClick(type: NSEvent.EventType = .leftMouseDown, count: Int = 1) {
-        guard let window = controller?.testButtonWindow, let point = controller?.testButtonLocation else {
+    private func sendButtonClick(at point: NSPoint? = nil,
+                                 type: NSEvent.EventType = .leftMouseDown, count: Int = 1) {
+        guard let window = controller?.testButtonWindow, let location = point ?? controller?.testButtonLocation else {
             require(false, "菜单栏按钮没有可派发事件的窗口")
             return
         }
-        sendClick(to: window, at: point, type: type, count: count)
+        sendClick(to: window, at: location, type: type, count: count)
     }
 
-    private func checkToggleState() {
-        for count in 1...8 {
-            var state = PopoverToggleState()
-            var shown = false
-            for _ in 1...count {
-                switch state.toggle(isShown: shown) {
-                case .show: shown = true
-                case .close:
-                    state.willClose()
-                    shown = false
-                    require(!state.didClose(), "一次关闭不应产生重新打开意图")
-                case .none: require(false, "独立的点击被忽略")
-                }
-            }
-            require(shown == (count % 2 == 1), "连续 \(count) 次点击状态错误")
-        }
-        for pendingClicks in 0...6 {
-            var state = PopoverToggleState()
-            state.willClose()
-            for _ in 0..<pendingClicks {
-                require(state.toggle(isShown: true) == .none, "关闭动画结束前不应直接显示窗口")
-            }
-            require(state.didClose() == (pendingClicks % 2 == 1),
-                    "关闭期间 \(pendingClicks) 次点击的最终意图错误")
-            require(!state.isClosing && !state.didClose(), "关闭后的待显示意图必须清除")
-        }
-        var programmaticClose = PopoverToggleState()
-        programmaticClose.willClose()
-        _ = programmaticClose.toggle(isShown: true)
-        programmaticClose.cancelReopen()
-        require(!programmaticClose.didClose(), "外部或程序性关闭应取消待重新打开意图")
-        require(programmaticClose.toggle(isShown: false) == .show, "关闭后的新点击必须立即有效")
-        print("ok   单次关闭不重开及关闭期间的最终意图")
-    }
-
-    private func waitForPopover(shown: Bool, context: String) async {
-        guard let controller else { require(false, "菜单栏控制器不存在"); return }
-        let deadline = ProcessInfo.processInfo.systemUptime + 2
-        while ProcessInfo.processInfo.systemUptime < deadline {
-            // 合成调用不经过按钮的事件派发，需要显式刷新窗口以推进 AppKit 动画。
-            let pulse = NSEvent.otherEvent(with: .applicationDefined, location: .zero, modifierFlags: [],
-                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: 0,
-                                          context: nil, subtype: 0, data1: 0, data2: 0)!
-            NSApp.postEvent(pulse, atStart: false)
-            NSApp.updateWindows()
-            if !controller.testIsPopoverClosing && controller.testIsPopoverShown == shown
-                && controller.testIsStatusItemHighlighted == shown {
-                require(controller.testHasKeyMonitor == shown, "\(context)：键盘监控状态错误")
-                require(controller.testHasClickMonitors == shown, "\(context)：外部点击监控状态错误")
-                require(controller.testIsStatusItemHighlighted == shown, "\(context)：按钮高亮状态错误")
+    private func sendClick(to window: NSWindow, at location: NSPoint,
+                           type: NSEvent.EventType = .leftMouseDown, count: Int = 1) {
+        let screenPoint = window.convertPoint(toScreen: location)
+        let quartzPoint = CGPoint(x: screenPoint.x, y: CGDisplayBounds(CGMainDisplayID()).maxY - screenPoint.y)
+        let right = type == .rightMouseDown
+        for eventType in [right ? CGEventType.rightMouseDown : .leftMouseDown,
+                          right ? CGEventType.rightMouseUp : .leftMouseUp] {
+            guard let event = CGEvent(mouseEventSource: nil, mouseType: eventType,
+                                      mouseCursorPosition: quartzPoint, mouseButton: right ? .right : .left) else {
+                require(false, "系统鼠标事件构造失败")
                 return
             }
-            if let event = NSApp.nextEvent(matching: .any, until: Date().addingTimeInterval(0.01),
-                                           inMode: .default, dequeue: true) {
-                NSApp.sendEvent(event)
-            }
-            await Task.yield()
+            event.setIntegerValueField(.mouseEventClickState, value: Int64(count))
+            event.post(tap: .cghidEventTap)
         }
-        require(false, "\(context)：shown=\(controller.testIsPopoverShown)，closing=\(controller.testIsPopoverClosing)，highlighted=\(controller.testIsStatusItemHighlighted)")
     }
 
-    private func checkWindows() async {
+    private func requireMenu(open: Bool, context: String) {
         guard let controller else { require(false, "菜单栏控制器不存在"); return }
-        // 将完整的鼠标按下、抬起派发给菜单栏窗口，经过按钮 action 与本地事件监控。
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "初始化弹窗")
-        try? await Task.sleep(nanoseconds: 500_000_000)
-        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
-            for interval in [UInt64(20_000_000), 80_000_000] {
-                for count in [2, 3, 4, 8] {
-                    controller.testClosePopoverExternally()
-                    await waitForPopover(shown: false, context: "连续点击前关闭")
-                    for index in 1...count {
-                        sendButtonClick(type: type, count: index)
-                        try? await Task.sleep(nanoseconds: interval)
-                    }
-                    await waitForPopover(shown: count % 2 == 1, context: "快速 \(count) 次点击")
-                }
+        require(controller.testIsMenuOpen == open, "\(context)：菜单开关状态错误")
+        require(controller.testHasKeyMonitor == open, "\(context)：键盘监控状态错误")
+        require(controller.testMenuBegins - controller.testMenuEnds == (open ? 1 : 0),
+                "\(context)：菜单开始/结束不平衡")
+    }
+
+    private func checkContentWindows() async {
+        guard let controller else { require(false, "菜单栏控制器不存在"); return }
+        require(controller.testUsesSystemMenu, "未绑定系统菜单，或仍使用手动 action / expandedInterfaceDelegate")
+        controller.testPrepareCalendarContent()
+        let model = controller.testCalendarModel
+        require(controller.testCalendarView.frame.width == 464 && controller.testCalendarView.frame.height > 400,
+                "日历内容尺寸异常：\(controller.testCalendarView.frame)")
+        model.setYear(1901)
+        model.setMonth(1)
+        require(!model.moveYear(by: -1) && !model.moveMonth(by: -1), "导航越过下限")
+        model.setYear(2099)
+        model.setMonth(12)
+        require(!model.moveYear(by: 1) && !model.moveMonth(by: 1), "导航越过上限")
+        controller.testPrepareCalendarContent()
+        require(model.year == model.today.year && model.month == model.today.month, "菜单打开前未回到今天")
+        print("ok   系统菜单配置、SwiftUI 内容尺寸、导航边界和打开前回到今天")
+
+        // 真正运行 NSMenu 跟踪循环，定时取消；不直接调用 willOpen / didClose 委托。
+        // 这验证菜单本身的生命周期，不代表真实菜单栏按钮点击已通过。
+        for _ in 0..<3 {
+            let begins = controller.testMenuBegins
+            schedule(after: 0.2) { [self] in
+                requireMenu(open: true, context: "程序性菜单跟踪")
+                require(controller.testMenuWindow != nil, "菜单没有承载日历的窗口")
+                controller.testCancelMenu()
             }
+            controller.testTrackMenu()
+            require(controller.testMenuBegins == begins + 1, "程序性菜单未开始跟踪")
+            requireMenu(open: false, context: "取消菜单跟踪")
         }
-        print("ok   按钮事件派发：20/80 毫秒间隔，两次、三次、四次及八次切换，左右键一致")
+        controller.testCancelMenu()
+        requireMenu(open: false, context: "重复取消")
+        print("ok   程序性菜单跟踪、取消和重复取消的生命周期及监控清理（非按钮点击）")
 
-        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
-            sendButtonClick(type: type)
-            await waitForPopover(shown: true, context: "按钮打开")
-            let requests = controller.testPopoverShowRequests
-            sendButtonClick(type: type, count: 2)
-            await waitForPopover(shown: false, context: "按钮第二次点击关闭")
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            NSApp.updateWindows()
-            require(!controller.testIsPopoverShown && controller.testPopoverShowRequests == requests,
-                    "一次关闭点击导致窗口关闭后又重新打开")
-        }
-        print("ok   左右键单次关闭后保持关闭，没有额外的重新打开请求")
-
-        controller.testTogglePopover()
-        await waitForPopover(shown: true, context: "无鼠标事件打开")
-        controller.testClosePopoverExternally()
-        await waitForPopover(shown: false, context: "外部关闭")
-        let start = ProcessInfo.processInfo.systemUptime
-        sendButtonClick()
-        require(ProcessInfo.processInfo.systemUptime - start < 0.3, "快速重新打开测试未落在 0.3 秒内")
-        await waitForPopover(shown: true, context: "外部关闭后立即打开")
-        controller.testTogglePopover()
-        await waitForPopover(shown: false, context: "无鼠标事件关闭")
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        controller.testTogglePopover()
-        await waitForPopover(shown: true, context: "慢速点击打开")
-        try? await Task.sleep(nanoseconds: 350_000_000)
-        controller.testTogglePopover()
-        await waitForPopover(shown: false, context: "慢速点击关闭")
-        print("ok   外部关闭后立即打开、无鼠标事件及慢速切换")
-
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "内部点击前打开")
-        guard let popoverWindow = controller.testPopoverWindow else {
-            require(false, "日历窗口不存在")
-            return
-        }
-        sendClick(to: popoverWindow, at: NSPoint(x: 3, y: 3))
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        await waitForPopover(shown: true, context: "点击日历内部不关闭")
-        let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                     timestamp: ProcessInfo.processInfo.systemUptime,
-                                     windowNumber: popoverWindow.windowNumber, context: nil,
-                                     characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
-                                     isARepeat: false, keyCode: 53)!
-        NSApp.postEvent(escape, atStart: false)
-        await waitForPopover(shown: false, context: "Esc 关闭")
-
-        let outside = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 100, height: 100),
-                               styleMask: .borderless, backing: .buffered, defer: false)
-        outside.isReleasedWhenClosed = false
-        outside.orderFront(nil)
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "外部点击前打开")
-        sendClick(to: outside, at: NSPoint(x: 10, y: 10))
-        await waitForPopover(shown: false, context: "本应用外部窗口点击关闭")
-        outside.close()
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "失去激活前打开")
-        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
-        await waitForPopover(shown: false, context: "应用失去激活时关闭")
-        print("ok   日历内部点击、Esc、外部窗口点击及应用失去激活")
-
-        guard let buttonWindow = controller.testButtonWindow, let buttonPoint = controller.testButtonLocation else {
-            require(false, "菜单栏按钮没有屏幕坐标")
-            return
-        }
-        let screenPoint = buttonWindow.convertPoint(toScreen: buttonPoint)
-        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
-            let windowlessClick = NSEvent.mouseEvent(with: type, location: screenPoint, modifierFlags: [],
-                                                    timestamp: ProcessInfo.processInfo.systemUptime,
-                                                    windowNumber: 0, context: nil, eventNumber: 1,
-                                                    clickCount: 1, pressure: 1)!
-            require(windowlessClick.window == nil, "窗口无归属事件构造失败")
-            for source in ["全局点击", "无归属本地点击", "失去激活"] {
-                sendButtonClick(type: type)
-                await waitForPopover(shown: true, context: "\(source)前打开")
-                let requests = controller.testPopoverShowRequests
-                switch source {
-                case "全局点击": controller.testHandleGlobalClick(windowlessClick)
-                case "无归属本地点击": controller.testHandleLocalClick(windowlessClick)
-                default:
-                    controller.testHandleResignActive(mouseLocation: screenPoint,
-                                                      pressedButtons: type == .leftMouseDown ? 1 : 2)
-                }
-                require(controller.testIsPopoverShown && !controller.testIsPopoverClosing,
-                        "\(source)不应在按钮 action 前关闭日历")
-                sendButtonClick(type: type, count: 2)
-                await waitForPopover(shown: false, context: "\(source)后的按钮 action 关闭")
-                require(controller.testPopoverShowRequests == requests, "\(source)导致按钮关闭后重新打开")
-            }
-        }
-        let outsideClick = NSEvent.mouseEvent(with: .leftMouseDown, location: NSPoint(x: 100, y: 100),
-                                             modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: 0, context: nil, eventNumber: 1,
-                                             clickCount: 1, pressure: 1)!
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "全局外部点击前打开")
-        controller.testHandleGlobalClick(outsideClick)
-        await waitForPopover(shown: false, context: "全局外部点击关闭")
-        sendButtonClick()
-        await waitForPopover(shown: true, context: "鼠标停留在图标时失去激活前打开")
-        controller.testHandleResignActive(mouseLocation: screenPoint, pressedButtons: 0)
-        await waitForPopover(shown: false, context: "仅停留在图标不应阻止失去激活关闭")
-        print("ok   图标区域的全局/无归属点击及失去激活不会抢先关闭，真正外部事件仍关闭")
-
-        controller.testOpenCustomEventsFromCalendar()
-        await waitForPopover(shown: false, context: "自定义日期入口关闭日历")
+        schedule(after: 0.2) { controller.testOpenCustomEventsFromCalendar() }
+        controller.testTrackMenu()
+        requireMenu(open: false, context: "自定义日期入口结束菜单跟踪")
         try? await Task.sleep(nanoseconds: 500_000_000)
         guard let window = NSApp.windows.first(where: { $0.title == "自定义日期" && $0.isVisible }),
               let visible = window.screen?.visibleFrame else {
             require(false, "自定义日期窗口未出现")
             return
         }
-        require(visible.contains(window.frame), "自定义日期窗口超出可见屏幕")
-        require(window.occlusionState.contains(.visible), "自定义日期窗口不可见")
-        require(!controller.testIsPopoverShown, "自定义日期入口意外重新打开日历")
-        print("ok   custom dates window is visible within the screen")
+        require(visible.contains(window.frame) && window.occlusionState.contains(.visible),
+                "自定义日期窗口不在屏幕内或不可见：frame=\(window.frame)，screen=\(visible)，contains=\(visible.contains(window.frame))，visible=\(window.occlusionState.contains(.visible))，active=\(NSApp.isActive)")
         window.close()
         await Task.yield()
-
-        controller.testOpenUpdateWindowFromCalendar()
-        await waitForPopover(shown: false, context: "更新假日信息入口关闭日历")
+        schedule(after: 0.2) { controller.testOpenUpdateWindowFromCalendar() }
+        controller.testTrackMenu()
+        requireMenu(open: false, context: "更新假日入口结束菜单跟踪")
         try? await Task.sleep(nanoseconds: 500_000_000)
-        guard let update = NSApp.windows.first(where: { $0.title == "更新假日信息" && $0.isVisible }) else {
+        guard let update = NSApp.windows.first(where: { $0.title == "更新假日信息" && $0.isVisible }),
+              let screen = update.screen?.visibleFrame else {
             require(false, "更新假日信息窗口未出现")
             return
         }
-        require(!controller.testIsPopoverShown, "更新假日信息入口意外重新打开日历")
+        require(screen.contains(update.frame) && update.occlusionState.contains(.visible), "更新假日信息窗口不可见或超出屏幕")
         update.close()
-        print("ok   两个辅助窗口入口不会意外重新打开日历")
-        try? FileManager.default.removeItem(at: directory)
-        NSApp.terminate(nil)
+        print("ok   菜单跟踪结束后两个辅助窗口可见且位于屏幕内")
+    }
+
+    private enum NativeStep {
+        case action(() -> Void)
+        case wait(Bool, String)
+        case pause(TimeInterval)
+    }
+    private var nativeSteps: [NativeStep] = []
+    private var nativeIndex = 0
+    private var waitDeadline: TimeInterval?
+    private var beginsBeforeClick = 0
+
+    private func checkNativeWindows() {
+        guard let controller, let bounds = controller.testButtonBounds else {
+            require(false, "菜单栏按钮没有点击区域")
+            return
+        }
+        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
+            for interval in [0.02, 0.08] {
+                for count in [2, 3, 4, 8] {
+                    nativeSteps += [.action { controller.testCancelMenu() }, .wait(false, "快速点击前关闭"),
+                                    .action { self.beginsBeforeClick = controller.testMenuBegins }]
+                    for index in 1...count {
+                        nativeSteps += [.action { self.sendButtonClick(type: type, count: index) }, .pause(interval)]
+                    }
+                    nativeSteps += [.pause(0.1), .wait(count % 2 == 1, "快速 \(count) 次点击"), .action {
+                        self.require(controller.testMenuBegins == self.beginsBeforeClick + (count + 1) / 2,
+                                     "快速点击丢失或重复打开")
+                    }]
+                }
+            }
+        }
+        let points = [
+            NSPoint(x: bounds.midX, y: bounds.midY),
+            NSPoint(x: bounds.minX + 1, y: bounds.midY),
+            NSPoint(x: bounds.maxX - 1, y: bounds.midY),
+            NSPoint(x: bounds.midX, y: bounds.minY + 1),
+            NSPoint(x: bounds.midX, y: bounds.maxY - 1),
+            NSPoint(x: bounds.minX + 1, y: bounds.minY + 1),
+            NSPoint(x: bounds.maxX - 1, y: bounds.minY + 1),
+            NSPoint(x: bounds.minX + 1, y: bounds.maxY - 1),
+            NSPoint(x: bounds.maxX - 1, y: bounds.maxY - 1),
+        ]
+        nativeSteps += [.action { controller.testCancelMenu() }, .wait(false, "边缘点击前关闭")]
+        for type in [NSEvent.EventType.leftMouseDown, .rightMouseDown] {
+            for point in points {
+                nativeSteps += [.action { self.sendButtonClick(at: point, type: type) },
+                                .wait(true, "菜单项中心/边缘打开"),
+                                .action { self.beginsBeforeClick = controller.testMenuBegins },
+                                .action { self.sendButtonClick(at: point, type: type, count: 2) },
+                                .wait(false, "菜单项中心/边缘关闭"), .pause(0.35), .action {
+                    self.requireMenu(open: false, context: "关闭后保持关闭")
+                    self.require(controller.testMenuBegins == self.beginsBeforeClick, "同一次关闭点击重新打开")
+                }]
+            }
+        }
+        nativeSteps += [.action { self.sendButtonClick() }, .wait(true, "程序性取消前打开"),
+                        .action { controller.testCancelMenu() }, .wait(false, "程序性取消"),
+                        .action { self.sendButtonClick() }, .wait(true, "取消后立即打开"),
+                        .action { self.sendKey(53) }, .wait(false, "未点击日历时 Esc 关闭")]
+        nativeSteps += [.action { self.sendButtonClick() }, .wait(true, "内部点击前打开"), .action {
+            guard let window = controller.testMenuWindow else { self.require(false, "日历菜单窗口不存在"); return }
+            let view = controller.testCalendarView
+            let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+            self.sendClick(to: window, at: point)
+        }, .pause(0.1), .wait(true, "点击日历内部不关闭"),
+                        .action { self.sendButtonClick() }, .wait(false, "点击日历后图标关闭")]
+        let outside = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 100, height: 100),
+                               styleMask: .borderless, backing: .buffered, defer: false)
+        outside.isReleasedWhenClosed = false
+        nativeSteps += [.action { outside.orderFront(nil) }, .action { self.sendButtonClick() },
+                        .wait(true, "未点击日历时外部点击前打开"),
+                        .action { self.sendClick(to: outside, at: NSPoint(x: 10, y: 10)) },
+                        .wait(false, "未取得日历焦点也能外部关闭"), .action { outside.close() }]
+        for (title, action) in [("自定义日期", controller.testOpenCustomEventsFromCalendar),
+                                ("更新假日信息", controller.testOpenUpdateWindowFromCalendar)] {
+            nativeSteps += [.action { self.sendButtonClick() }, .wait(true, "\(title)入口前打开"),
+                            .action(action), .wait(false, "\(title)入口关闭菜单"), .pause(0.5), .action {
+                guard let window = NSApp.windows.first(where: { $0.title == title && $0.isVisible }),
+                      let screen = window.screen?.visibleFrame else {
+                    self.require(false, "\(title)窗口未出现")
+                    return
+                }
+                self.require(screen.contains(window.frame) && window.occlusionState.contains(.visible),
+                             "\(title)窗口不可见或超出屏幕")
+                self.requireMenu(open: false, context: "辅助窗口未重新打开日历")
+                window.close()
+            }]
+        }
+        // NSMenu 使用嵌套 eventTracking 循环；用该模式的定时器推进，不能依赖默认队列的 async 等待。
+        schedule(after: 0.1) { [self] in runNativeStep() }
+    }
+
+    private func sendKey(_ code: CGKeyCode) {
+        for down in [true, false] {
+            guard let event = CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down) else {
+                require(false, "系统键盘事件构造失败")
+                return
+            }
+            event.post(tap: .cghidEventTap)
+        }
+    }
+
+    private func runNativeStep() {
+        guard let controller else { require(false, "菜单栏控制器不存在"); return }
+        while nativeIndex < nativeSteps.count {
+            switch nativeSteps[nativeIndex] {
+            case .action(let action):
+                nativeIndex += 1
+                action()
+            case .pause(let interval):
+                nativeIndex += 1
+                schedule(after: interval) { [self] in runNativeStep() }
+                return
+            case .wait(let open, let context):
+                if controller.testIsMenuOpen == open {
+                    requireMenu(open: open, context: context)
+                    waitDeadline = nil
+                    nativeIndex += 1
+                } else {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if waitDeadline == nil { waitDeadline = now + 2 }
+                    require(now < waitDeadline!, "\(context)：open=\(controller.testIsMenuOpen)，begin=\(controller.testMenuBegins)，end=\(controller.testMenuEnds)")
+                    schedule(after: 0.01) { [self] in runNativeStep() }
+                    return
+                }
+            }
+        }
+        print("ok   系统事件：快速切换、整块按钮中心/边缘、关闭后不重开、Esc、内部/外部点击及辅助窗口")
+        finishTests()
     }
 }
 

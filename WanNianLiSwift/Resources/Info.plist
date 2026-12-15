@@ -23,7 +23,7 @@
 	<key>CFBundleVersion</key>
 	<string>20260930</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>27.0</string>
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSHumanReadableCopyright</key>

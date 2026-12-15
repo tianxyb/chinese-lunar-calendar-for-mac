@@ -45,7 +45,7 @@ festivals.js / events.js 导入一次，之后两边各自独立。如果之后�
 
 ## 构建
 
-只需要 Command Line Tools（不需要 Xcode），要求 macOS 13+：
+要求 macOS 27+，以及包含 macOS 27 SDK 的 Xcode 或 Command Line Tools：
 
 ```bash
 cd WanNianLiSwift
@@ -71,7 +71,8 @@ git tag v4.1 && git push origin v4.1
 
 ```bash
 ./scripts/check-app-regressions.sh # 节日来源／地区／迁移及应用数据层回归测试（仅需 Command Line Tools）
-./scripts/check-window-regressions.sh # 验证自定义日期窗口可见（需要图形界面）
+./scripts/check-window-regressions.sh # 日历内容、程序性菜单跟踪和辅助窗口回归（需要 macOS 27+ 图形界面）
+./scripts/check-window-regressions.sh --native-events # 系统菜单栏中心及边缘点击（需要已授予系统鼠标注入权限）
 ./scripts/check-golden.sh      # 自检 + 与基准数据对比（CI 中每次构建都会运行）
 ./scripts/verify-lunar.sh      # 与香港天文台对照表逐日比较（需要网络；不再依赖旧版目录）
 ```
@@ -99,6 +100,8 @@ git tag v4.1 && git push origin v4.1
 1. 在 `docs/data/holidays.json` 中添加新一年的数据，并把 `version` 改为当天日期（如 `20261105`）
 2. 推送到 master，GitHub Pages 更新后，用户的应用会在一周内自动更新，也可以手动"更新假日信息"
 3. 如果仍需支持旧版应用，用 `scripts/export-holidays-js.py ../docs/data/holidays.json ../WanNianLi/WanNianLi/Resources/vendors/holidays.js` 生成旧版使用的 holidays.js
+
+日历通过 `NSStatusItem.menu` 绑定系统 `NSMenu`，使用 `NSMenuItem.view` 承载现有 SwiftUI 内容；外层为系统菜单，不再使用带箭头的 `NSPopover`。打开、整块按钮区域、高亮、外部点击和 Esc 由 AppKit 管理，不绑定按钮切换 action，不使用 `expandedInterfaceDelegate`、鼠标监控或防抖。菜单跟踪期间不能再次弹出嵌套系统菜单，因此底部设置、年份与月份选择使用日历视图内的 SwiftUI 面板和普通按钮，而不是 `Menu` / `Picker`。菜单跟踪开始／结束时安装／清理日历导航键监控；内容尺寸变化同步到 hosting view 的 frame。辅助窗口入口先取消菜单跟踪，再在默认 RunLoop 模式显示并激活窗口。窗口回归默认验证内容、真实的程序性菜单跟踪及辅助窗口；真实按钮、中心／边缘、快速点击和外部点击通过 `--native-events` 的系统事件注入验证。测试定时器在 `eventTracking` 模式运行；没有权限时不能将程序性菜单跟踪通过视为真实菜单栏点击已验证。
 
 ## 代码结构
 

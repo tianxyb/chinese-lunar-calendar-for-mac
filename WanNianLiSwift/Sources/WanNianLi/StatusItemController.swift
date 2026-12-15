@@ -1,25 +1,27 @@
 import AppKit
 import Combine
 import LunarCore
+import OSLog
 import SwiftUI
 
 /// 菜单栏图标及日历弹出窗口
 @MainActor
-final class StatusItemController: NSObject, NSPopoverDelegate {
+final class StatusItemController: NSObject, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    private let popover = NSPopover()
+    private let calendarMenu = NSMenu(title: "万年历")
+    private lazy var hostingView = NSHostingView(rootView: CalendarView(model: model, menu: menu))
+    private var isMenuOpen = false
     private let store: DataStore
     private let model: CalendarViewModel
     private let menu = AppMenu()
+    private let sessionLogger = Logger(subsystem: "WanNianLiSwift", category: "MenuBarSession")
 
     private var shownDay: SolarDate?
     private var timer: Timer?
     private var keyMonitor: Any?
-    private var clickMonitor: Any?
-    private var globalClickMonitor: Any?
+    private var layoutObserver: AnyCancellable?
     private var updateWindow: UpdateHolidaysWindowController?
     private var customEventsWindow: CustomEventsWindowController?
-    private var toggleState = PopoverToggleState()
     private var dataObserver: AnyCancellable?
 
     override convenience init() { self.init(store: .shared) }
@@ -34,20 +36,27 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
         menu.onUpdateHolidays = { [weak self] in self?.showUpdateWindow() }
         menu.onEditCustomEvents = { [weak self] in self?.showCustomEventsWindow() }
+        menu.onDismiss = { [weak self] in self?.closeCalendarMenu() }
 
-        if let button = statusItem.button {
-            button.target = self
-            button.action = #selector(togglePopover)
-            button.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        // 直接绑定系统菜单，由 AppKit 管理整块按钮区域、高亮、外部点击和 Esc。
+        calendarMenu.autoenablesItems = false
+        calendarMenu.showsStateColumn = false
+        calendarMenu.delegate = self
+        hostingView.sizingOptions = .intrinsicContentSize
+        resizeCalendarView()
+        let item = NSMenuItem(title: "日历", action: nil, keyEquivalent: "")
+        item.view = hostingView
+        calendarMenu.addItem(item)
+        statusItem.menu = calendarMenu
+        updateAppearance()
+        traceSession("init")
+
+        // NSMenuItem 按 view.frame 布局；跟踪期间也同步 SwiftUI 内容的尺寸变化。
+        layoutObserver = model.objectWillChange.sink { [weak self] _ in
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                MainActor.assumeIsolated { self?.resizeCalendarView() }
+            }
         }
-
-        let hosting = NSHostingController(rootView: CalendarView(model: model, menu: menu))
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        // 菜单栏按钮和外部点击由同一套逻辑处理，避免系统自动关闭与按钮 action 重复切换。
-        popover.behavior = .applicationDefined
-        popover.animates = false
-        popover.delegate = self
 
         refreshIcon()
         // 节日设置、假日信息变化时，更新图标的提示文字
@@ -57,10 +66,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
                 self?.refreshIcon()
             }
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidBecomeActive),
-                                               name: NSApplication.didBecomeActiveNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(applicationDidResignActive),
-                                               name: NSApplication.didResignActiveNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateAppearance),
                                                name: AppearanceMode.didChange, object: nil)
         // 每 5 秒检查一次日期是否变化
@@ -79,149 +84,68 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.toolTip = "\(day.solarText) \(day.weekdayName)\n\(day.lunarText)"
     }
 
-    // MARK: - 弹出窗口
+    // MARK: - 日历菜单
 
-    @objc private func togglePopover() {
-        // 按钮的 mouseUp 会清除跟踪高亮，在本次按钮事件结束后恢复弹窗的实际状态。
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.statusItem.button?.highlight(self.popover.isShown && !self.toggleState.isClosing)
-        }
-        switch toggleState.toggle(isShown: popover.isShown) {
-        case .show: showPopover()
-        case .close: popover.performClose(nil)
-        case .none: break
-        }
+    /// 只记录生命周期和事件类型，不记录日历数据、键盘文字或鼠标位置。
+    private func traceSession(_ phase: String, event: NSEvent? = nil) {
+        let event = event ?? NSApp.currentEvent
+        let type = event.map { String(describing: $0.type) } ?? "none"
+        let ownButtonWindow = event?.window != nil && event?.window === statusItem.button?.window
+        sessionLogger.notice("\(phase, privacy: .public) open=\(self.isMenuOpen) active=\(NSApp.isActive) main=\(Thread.isMainThread) event=\(type, privacy: .public) buttonWindow=\(ownButtonWindow)")
     }
 
-    private func closePopover() {
-        // 打开辅助窗口时，不再执行关闭动画期间积累的重新打开意图。
-        toggleState.cancelReopen()
-        popover.performClose(nil)
-    }
-
-    private func showPopover() {
-        guard let button = statusItem.button else { return }
-        #if DEBUG
-        testPopoverShowRequests += 1
-        #endif
-        // 每次打开时回到今天
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === calendarMenu else { return }
+        // 每次打开时回到今天；在跟踪开始前完成内容和尺寸更新。
         model.showToday()
         refreshIcon()
-
         updateAppearance()
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        button.highlight(true)
-        NSApp.activate(ignoringOtherApps: true)
-        popover.contentViewController?.view.window?.makeKey()
+        resizeCalendarView()
+    }
 
+    func menuWillOpen(_ menu: NSMenu) {
+        guard menu === calendarMenu else { return }
+        isMenuOpen = true
+        #if DEBUG
+        testMenuBegins += 1
+        #endif
+        traceSession("menu.willOpen")
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard let self, self.popover.isShown else { return event }
+            guard let self, self.isMenuOpen, let window = self.hostingView.window,
+                  event.window === window else { return event }
+            // 只处理日历自己的导航键；Esc 和子菜单的键盘交互交给系统。
             return self.handleKey(event) ? nil : event
         }
-        installClickMonitors()
     }
 
-    private func installClickMonitors() {
-        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
-        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: clicks) { [weak self] event in
-            self?.closePopoverIfOutside(event)
-            return event
-        }
-        // 全局监控仅接收其他应用的点击，本应用的点击由上面的本地监控处理。
-        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] event in
-            self?.handleGlobalClick(event)
-        }
-    }
-
-    private func handleGlobalClick(_ event: NSEvent) {
-        // 菜单栏点击可能没有本应用的窗口归属，仍须留给按钮 action 切换。
-        guard !isStatusItemClick(event) else { return }
-        closePopover()
-    }
-
-    private func isStatusItemClick(_ event: NSEvent) -> Bool {
-        guard event.type == .leftMouseDown || event.type == .rightMouseDown else { return false }
-        let point = event.window?.convertPoint(toScreen: event.locationInWindow) ?? event.locationInWindow
-        return isStatusItemLocation(point)
-    }
-
-    private func isStatusItemLocation(_ point: NSPoint) -> Bool {
-        guard let button = statusItem.button, let window = button.window else { return false }
-        return window.convertToScreen(button.convert(button.bounds, to: nil)).contains(point)
-    }
-
-    private func closePopoverIfOutside(_ event: NSEvent) {
-        guard popover.isShown || toggleState.isClosing else { return }
-        if let buttonWindow = statusItem.button?.window, event.window === buttonWindow { return }
-        guard !isStatusItemClick(event) else { return }
-        var window = event.window
-        while let current = window {
-            if current === popover.contentViewController?.view.window { return }
-            // 保留日历内的子窗口、菜单和仅在需要时成为 key 的面板的交互。
-            if let panel = current as? NSPanel, panel.becomesKeyOnlyIfNeeded { return }
-            window = current.parent
-        }
-        closePopover()
-    }
-
-    // 应用激活是异步的，弹出窗口显示时可能还没激活，这里再次让它成为键盘焦点窗口，
-    // 否则方向键、回车无法控制日历
-    func popoverDidShow(_ notification: Notification) {
-        popover.contentViewController?.view.window?.makeKey()
-        installOpaqueBackground()
-    }
-
-    /// 弹出窗口默认跟随菜单栏按钮的外观，而不是 NSApp.appearance，这里显式设置
-    @objc private func updateAppearance() {
-        popover.appearance = NSApp.appearance ?? NSApp.effectiveAppearance
-        popover.contentViewController?.view.window?.contentView?.superview?.subviews
-            .filter { $0 is PopoverBackgroundView }
-            .forEach { $0.needsDisplay = true }
-    }
-
-    /// 把弹出窗口箭头部分的半透明材质也换成不透明背景。
-    /// 依赖 NSPopover 内部的视图层级（contentView.superview），如果系统改变了层级，
-    /// 只有箭头会恢复为半透明，内容区域的背景由 CalendarView 自己绘制，不受影响
-    private func installOpaqueBackground() {
-        guard let frameView = popover.contentViewController?.view.window?.contentView?.superview,
-              !frameView.subviews.contains(where: { $0 is PopoverBackgroundView }) else { return }
-        let background = PopoverBackgroundView(frame: frameView.bounds)
-        background.autoresizingMask = [.width, .height]
-        frameView.addSubview(background, positioned: .below, relativeTo: nil)
-    }
-
-    @objc private func applicationDidBecomeActive() {
-        if popover.isShown { popover.contentViewController?.view.window?.makeKey() }
-    }
-
-    @objc private func applicationDidResignActive() {
-        handleResignActive(mouseLocation: NSEvent.mouseLocation, pressedButtons: NSEvent.pressedMouseButtons)
-    }
-
-    private func handleResignActive(mouseLocation: NSPoint, pressedButtons: Int) {
-        // 点击菜单栏可能先改变激活状态，不能在按钮 action 前关闭弹窗。
-        guard pressedButtons & 3 == 0 || !isStatusItemLocation(mouseLocation) else { return }
-        closePopover()
-    }
-
-    func popoverWillClose(_ notification: Notification) {
-        toggleState.willClose()
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        let shouldReopen = toggleState.didClose()
-        statusItem.button?.highlight(false)
+    func menuDidClose(_ menu: NSMenu) {
+        guard menu === calendarMenu else { return }
+        isMenuOpen = false
+        #if DEBUG
+        testMenuEnds += 1
+        #endif
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
-        if let clickMonitor { NSEvent.removeMonitor(clickMonitor) }
-        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
-        clickMonitor = nil
-        globalClickMonitor = nil
-        if shouldReopen { showPopover() }
+        traceSession("menu.didClose")
+    }
+
+    private func closeCalendarMenu() {
+        traceSession("close.request")
+        calendarMenu.cancelTrackingWithoutAnimation()
+    }
+
+    private func resizeCalendarView() {
+        let size = hostingView.fittingSize
+        guard size.width > 0, size.height > 0 else { return }
+        let rounded = NSSize(width: ceil(size.width), height: ceil(size.height))
+        if hostingView.frame.size != rounded { hostingView.setFrameSize(rounded) }
+    }
+
+    @objc private func updateAppearance() {
+        let appearance = NSApp.appearance ?? NSApp.effectiveAppearance
+        calendarMenu.appearance = appearance
+        hostingView.appearance = appearance
     }
 
     /// 键盘控制：← 上一年，→ 下一年，↑ 上一月，↓ 下一月，↵ 回到今天
@@ -233,7 +157,6 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         case 126: moved = model.moveMonth(by: -1)
         case 125: moved = model.moveMonth(by: 1)
         case 36, 76: model.showToday(); moved = true
-        case 53: closePopover(); return true
         default: return false
         }
         if !moved { NSSound.beep() }
@@ -243,7 +166,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     // MARK: - 自定义日期
 
     private func showCustomEventsWindow() {
-        closePopover()
+        closeCalendarMenu()
+        // 等系统退出菜单跟踪循环后再激活辅助窗口。
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.presentCustomEventsWindow() }
+        }
+    }
+
+    private func presentCustomEventsWindow() {
         if customEventsWindow == nil {
             customEventsWindow = CustomEventsWindowController(store: store) { [weak self] in
                 self?.customEventsWindow = nil
@@ -255,40 +185,35 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     }
 
     #if DEBUG
-    func testOpenCustomEventsFromCalendar() {
-        showPopover()
-        menu.onEditCustomEvents()
-    }
+    func testOpenCustomEventsFromCalendar() { menu.onEditCustomEvents() }
+    func testOpenUpdateWindowFromCalendar() { menu.onUpdateHolidays() }
 
-    func testOpenUpdateWindowFromCalendar() {
-        showPopover()
-        menu.onUpdateHolidays()
+    private(set) var testMenuBegins = 0
+    private(set) var testMenuEnds = 0
+    var testUsesSystemMenu: Bool {
+        statusItem.menu === calendarMenu && calendarMenu.delegate === self &&
+        statusItem.expandedInterfaceDelegate == nil && statusItem.button?.action == nil &&
+        calendarMenu.numberOfItems == 1 && calendarMenu.item(at: 0)?.view === hostingView
     }
-
-    func testTogglePopover() {
-        togglePopover()
+    func testPrepareCalendarContent() { menuNeedsUpdate(calendarMenu) }
+    var testCalendarView: NSView { hostingView }
+    var testCalendarModel: CalendarViewModel { model }
+    func testTrackMenu() {
+        guard let button = statusItem.button else { return }
+        calendarMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
     }
-
-    private(set) var testPopoverShowRequests = 0
+    var testButtonBounds: NSRect? {
+        guard let button = statusItem.button else { return nil }
+        return button.convert(button.bounds, to: nil)
+    }
     var testButtonWindow: NSWindow? { statusItem.button?.window }
     var testButtonLocation: NSPoint? {
         guard let button = statusItem.button else { return nil }
         return button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
     }
-    func testHandleGlobalClick(_ event: NSEvent) { handleGlobalClick(event) }
-    func testHandleLocalClick(_ event: NSEvent) { closePopoverIfOutside(event) }
-    func testHandleResignActive(mouseLocation: NSPoint, pressedButtons: Int) {
-        handleResignActive(mouseLocation: mouseLocation, pressedButtons: pressedButtons)
-    }
-    var testPopoverWindow: NSWindow? { popover.contentViewController?.view.window }
-    var testHasClickMonitors: Bool { clickMonitor != nil && globalClickMonitor != nil }
-
-    func testClosePopoverExternally() {
-        popover.performClose(nil)
-    }
-
-    var testIsPopoverShown: Bool { popover.isShown }
-    var testIsPopoverClosing: Bool { toggleState.isClosing }
+    var testMenuWindow: NSWindow? { hostingView.window }
+    func testCancelMenu() { closeCalendarMenu() }
+    var testIsMenuOpen: Bool { isMenuOpen }
     var testHasKeyMonitor: Bool { keyMonitor != nil }
     var testIsStatusItemHighlighted: Bool { statusItem.button?.isHighlighted == true }
     #endif
@@ -296,7 +221,13 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
     // MARK: - 更新假日信息
 
     private func showUpdateWindow() {
-        closePopover()
+        closeCalendarMenu()
+        RunLoop.main.perform(inModes: [.default]) { [weak self] in
+            MainActor.assumeIsolated { self?.presentUpdateWindow() }
+        }
+    }
+
+    private func presentUpdateWindow() {
         if updateWindow == nil {
             updateWindow = UpdateHolidaysWindowController(store: store) { [weak self] in
                 self?.updateWindow = nil
@@ -305,48 +236,5 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         NSApp.activate(ignoringOtherApps: true)
         updateWindow?.showWindow(nil)
         updateWindow?.window?.makeKeyAndOrderFront(nil)
-    }
-}
-
-
-/// 保存关闭动画期间的最终开关意图；只有菜单栏按钮 action 执行切换。
-struct PopoverToggleState {
-    enum Action: Equatable {
-        case show, close, none
-    }
-
-    private(set) var isClosing = false
-    private var shouldReopen = false
-
-    mutating func toggle(isShown: Bool) -> Action {
-        if isClosing {
-            shouldReopen.toggle()
-            return .none
-        }
-        return isShown ? .close : .show
-    }
-
-    mutating func willClose() {
-        isClosing = true
-        shouldReopen = false
-    }
-
-    mutating func didClose() -> Bool {
-        isClosing = false
-        let reopen = shouldReopen
-        shouldReopen = false
-        return reopen
-    }
-
-    mutating func cancelReopen() {
-        shouldReopen = false
-    }
-}
-
-/// 弹出窗口的不透明背景
-private final class PopoverBackgroundView: NSView {
-    override func draw(_ dirtyRect: NSRect) {
-        Palette.nsBackground.setFill()
-        bounds.fill()
     }
 }

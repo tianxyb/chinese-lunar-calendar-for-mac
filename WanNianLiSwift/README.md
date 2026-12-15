@@ -1,6 +1,6 @@
 # WanNianLiSwift — Mac 菜单栏万年历
 
-点一下菜单栏，查看农历、节气、放假调休，以及即将到来的生日和纪念日。支持 Apple 芯片与 Intel 芯片，适用于 macOS 13 或更新版本，免费开源。
+点一下菜单栏，查看农历、节气、放假调休，以及即将到来的生日和纪念日。支持 Apple 芯片与 Intel 芯片，适用于 macOS 27 或更新版本，免费开源。
 
 [下载与产品介绍](../README.md) · [官方网站](https://calendar.zfdang.com) · [更新历史](../CHANGELOG.md)
 

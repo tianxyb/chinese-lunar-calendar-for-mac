@@ -23,7 +23,7 @@ mkdir -p build
 BINARIES=()
 for arch in "${ARCHS[@]}"; do
     swift build -c release --product WanNianLi --arch "$arch"
-    BINARIES+=(".build/$arch-apple-macosx/release/WanNianLi")
+    BINARIES+=("$(swift build -c release --product WanNianLi --arch "$arch" --show-bin-path)/WanNianLi")
 done
 
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
