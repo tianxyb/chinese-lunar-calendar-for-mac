@@ -101,7 +101,7 @@ git tag v4.1 && git push origin v4.1
 2. 推送到 master，GitHub Pages 更新后，用户的应用会在一周内自动更新，也可以手动"更新假日信息"
 3. 如果仍需支持旧版应用，用 `scripts/export-holidays-js.py ../docs/data/holidays.json ../WanNianLi/WanNianLi/Resources/vendors/holidays.js` 生成旧版使用的 holidays.js
 
-日历通过 `NSStatusItem.menu` 绑定系统 `NSMenu`，使用 `NSMenuItem.view` 承载现有 SwiftUI 内容；外层为系统菜单，不再使用带箭头的 `NSPopover`。打开、整块按钮区域、高亮、外部点击和 Esc 由 AppKit 管理，不绑定按钮切换 action，不使用 `expandedInterfaceDelegate`、鼠标监控或防抖。菜单跟踪期间不能再次弹出嵌套系统菜单，因此底部设置、年份与月份选择使用日历视图内的 SwiftUI 面板和普通按钮，而不是 `Menu` / `Picker`。菜单跟踪开始／结束时安装／清理日历导航键监控；内容尺寸变化同步到 hosting view 的 frame。辅助窗口入口先取消菜单跟踪，再在默认 RunLoop 模式显示并激活窗口。窗口回归默认验证内容、真实的程序性菜单跟踪及辅助窗口；真实按钮、中心／边缘、快速点击和外部点击通过 `--native-events` 的系统事件注入验证。测试定时器在 `eventTracking` 模式运行；没有权限时不能将程序性菜单跟踪通过视为真实菜单栏点击已验证。
+日历通过 `NSStatusItem.menu` 绑定系统 `NSMenu`，使用 `NSMenuItem.view` 承载现有 SwiftUI 内容；外层为系统菜单，不再使用带箭头的 `NSPopover`。打开、整块按钮区域、高亮、外部点击和 Esc 由 AppKit 管理，不绑定按钮切换 action，不使用 `expandedInterfaceDelegate`、鼠标监控或防抖。菜单跟踪期间不能再次弹出嵌套系统菜单，因此底部设置、年份与月份选择使用日历视图内的 SwiftUI 面板和普通按钮，而不是 `Menu` / `Picker`。菜单跟踪开始／结束时安装／清理日历导航键监控；内容尺寸变化同步到 hosting view 的 frame。日历根视图不绘制不透明底色，让 `NSMenu` 的 `NSGlassEffectView` 玻璃背景完整透出，避免自定义视图与菜单留白之间出现异色横条。辅助窗口入口先取消菜单跟踪，再在默认 RunLoop 模式显示并激活窗口。窗口回归默认验证内容、真实的程序性菜单跟踪及辅助窗口；真实按钮、中心／边缘、快速点击和外部点击通过 `--native-events` 的系统事件注入验证。测试定时器在 `eventTracking` 模式运行；没有权限时不能将程序性菜单跟踪通过视为真实菜单栏点击已验证。
 
 ## 代码结构
 

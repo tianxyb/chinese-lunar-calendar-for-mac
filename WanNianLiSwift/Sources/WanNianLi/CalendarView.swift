@@ -14,11 +14,17 @@ enum Palette {
         })
     }
 
+    private static func translucent(light: NSColor, dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+
     /// 节假日红色：比系统红色柔和，避免刺眼
     static let red = dynamic(light: 0xC4473D, dark: 0xE27D72)
     static let blue = dynamic(light: 0x2F6BC4, dark: 0x74A7E8)
     static let accent = Color.accentColor
-    /// 日历背景：不透明，避免系统半透明材质降低对比度
+    /// 弹出列表与浮动面板使用的背景
     static let background = dynamic(light: 0xFFFFFF, dark: 0x1E1E20)
     static let nsBackground = NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -26,9 +32,11 @@ enum Palette {
     }
     /// 次要文字（农历日期等），比系统 secondary 颜色更深，提高对比度
     static let secondaryText = dynamic(light: 0x55555A, dark: 0xB4B4B9)
-    /// 标题栏、详细信息面板等区域的底色
-    static let panel = dynamic(light: 0xF2F3F5, dark: 0x2B2B2E)
-    static let hovered = dynamic(light: 0xE9EAED, dark: 0x343438)
+    /// 分组背景：半透明叠加在菜单玻璃上，与原生按钮和玻璃底色协调
+    static let panel = translucent(light: NSColor(white: 0, alpha: 0.06),
+                                   dark: NSColor(white: 1, alpha: 0.08))
+    static let hovered = translucent(light: NSColor(white: 0, alpha: 0.11),
+                                     dark: NSColor(white: 1, alpha: 0.15))
     static let selected = Color.accentColor.opacity(0.18)
 
     static func eventColor(_ event: DayEvent) -> Color {
@@ -81,7 +89,7 @@ struct CalendarView: View {
         .padding(.horizontal, 8)
         .padding(.top, 6)
         .padding(.bottom, 4)
-        .background(Palette.background)
+        .contentShape(Rectangle())
         .overlay { activePanelOverlay }
         .onDisappear {
             activePanel = nil
