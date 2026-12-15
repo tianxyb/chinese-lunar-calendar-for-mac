@@ -176,47 +176,24 @@ struct AppSettingsPanel: View {
             Text("外观")
             Spacer(minLength: 4)
             ForEach(AppearanceMode.allCases) { mode in
-                Button { menu.appearance = mode } label: {
-                    Text(mode.title)
-                        .font(.system(size: 11))
-                        .lineLimit(1)
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5)
-                            .fill(menu.appearance == mode ? Palette.selected : Palette.panel))
-                        .overlay(RoundedRectangle(cornerRadius: 5)
-                            .strokeBorder(menu.appearance == mode ? Palette.accent.opacity(0.7) : .clear))
-                        .contentShape(Rectangle())
+                PanelSelectionButton(title: mode.title, selected: menu.appearance == mode) {
+                    menu.appearance = mode
                 }
-                .buttonStyle(.plain)
             }
         }
         .padding(.horizontal, 8)
-        .frame(height: 28)
+        .frame(height: 26)
     }
 
     private func header(_ title: String, back: Page? = nil) -> some View {
         HStack(spacing: 6) {
             if let back {
-                Button { show(back) } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("返回")
+                PanelIconButton(icon: "chevron.left", help: "返回") { show(back) }
             }
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
             Spacer(minLength: 0)
-            Button(action: onClose) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .help("关闭")
+            PanelIconButton(icon: "xmark", help: "关闭", action: onClose)
         }
         .padding(.horizontal, 4)
         .padding(.bottom, 2)

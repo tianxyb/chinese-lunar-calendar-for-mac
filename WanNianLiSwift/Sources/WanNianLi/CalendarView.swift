@@ -220,15 +220,18 @@ struct CalendarView: View {
 
     var upcomingList: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text("即将到来")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Palette.secondaryText)
-                .frame(maxWidth: .infinity)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
+            HStack(spacing: 4) {
+                Text("即将到来")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 4)
+                PanelIconButton(icon: "xmark", help: "关闭") { upcomingPosition = nil }
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
             if model.upcoming.isEmpty {
                 Text("未来 90 天没有事件")
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.secondaryText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
             } else {
@@ -241,7 +244,7 @@ struct CalendarView: View {
                             HStack(spacing: 8) {
                                 Text(event.name)
                                     .foregroundStyle(Palette.eventColor(event))
-                                    .font(.system(size: 13, weight: .medium))
+                                    .font(.system(size: 12, weight: .medium))
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -265,10 +268,10 @@ struct CalendarView: View {
                                     .font(.system(size: 10, weight: .semibold))
                                     .foregroundStyle(Palette.secondaryText)
                             }
-                            .padding(.horizontal, 10)
+                            .padding(.horizontal, 8)
                             .frame(minHeight: 36)
                             .contentShape(Rectangle())
-                            .background(RoundedRectangle(cornerRadius: 6)
+                            .background(RoundedRectangle(cornerRadius: 5)
                                 .fill(hoveredUpcoming == event.id ? Palette.hovered : .clear))
                         }
                         .buttonStyle(.plain)
@@ -285,12 +288,13 @@ struct CalendarView: View {
                 .scrollContentBackground(.hidden)
                 .frame(height: CGFloat(model.upcoming.count) * 36)
                 Text("显示未来 90 天内最多 6 项")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Palette.secondaryText)
+                    .padding(.horizontal, 8)
+                    .padding(.top, 8)
             }
         }
+        .padding(10)
         .frame(width: 448)
         .onDisappear { hoveredUpcoming = nil }
     }
@@ -373,20 +377,26 @@ struct CalendarView: View {
         HStack(spacing: 4) {
             Button { togglePanel(.settings) } label: {
                 Image(systemName: "gearshape")
-                    .frame(width: 22, height: 22)
+                    .font(.system(size: 12))
+                    .frame(width: 24, height: 24)
                     .background(RoundedRectangle(cornerRadius: 5)
-                        .fill(hoveredSettings || activePanel == .settings ? Palette.hovered : .clear))
+                        .fill(activePanel == .settings ? Palette.selected
+                            : hoveredSettings ? Palette.hovered : Palette.panel))
+                    .overlay(RoundedRectangle(cornerRadius: 5)
+                        .strokeBorder(activePanel == .settings ? Palette.accent.opacity(0.7)
+                            : Palette.secondaryText.opacity(hoveredSettings ? 0.35 : 0.2)))
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("设置")
+            .accessibilityLabel("设置")
             .onHover { hoveredSettings = $0 }
             Spacer(minLength: 0)
-            selectorButton(title: String(model.year), width: 66, help: "选择年份", active: activePanel == .year) {
+            SelectorButton(title: String(model.year), width: 66, help: "选择年份", active: activePanel == .year) {
                 togglePanel(.year)
             }
             Text("年")
-            selectorButton(title: String(model.month), width: 48, help: "选择月份", active: activePanel == .month) {
+            SelectorButton(title: String(model.month), width: 48, help: "选择月份", active: activePanel == .month) {
                 togglePanel(.month)
             }
             Text("月")
@@ -403,43 +413,12 @@ struct CalendarView: View {
             }
         }
         .font(.system(size: 12))
-        .controlSize(.small)
         .frame(height: 32)
     }
 
     private func navButton(_ title: String, icon: String, trailing: Bool = false, help: String,
                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 1) {
-                if !trailing { Image(systemName: icon) }
-                Text(title)
-                if trailing { Image(systemName: icon) }
-            }
-        }
-        .fixedSize()
-        .help(help)
-    }
-
-    private func selectorButton(title: String, width: CGFloat, help: String, active: Bool,
-                                action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 3) {
-                Text(title)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 8, weight: .semibold))
-                    .foregroundStyle(Palette.secondaryText)
-            }
-            .padding(.horizontal, 5)
-            .frame(width: width, height: 22)
-            .background(RoundedRectangle(cornerRadius: 5).fill(active ? Palette.selected : Palette.panel))
-            .overlay(RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(active ? Palette.accent.opacity(0.7) : Palette.secondaryText.opacity(0.2)))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(help)
+        BottomBarButton(title: title, icon: icon, trailing: trailing, help: help, action: action)
     }
 
     // MARK: - 内嵌选择面板
@@ -489,6 +468,7 @@ struct CalendarView: View {
         content()
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.secondaryText.opacity(0.3)))
+            .contentShape(RoundedRectangle(cornerRadius: 10))
             .shadow(color: .black.opacity(0.22), radius: 8, y: 3)
     }
 
@@ -499,33 +479,23 @@ struct CalendarView: View {
         let pageEnd = min(pageStart + Self.yearsPerPage - 1, lastYear)
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
         return VStack(spacing: 8) {
-            HStack {
-                Button { yearPage -= 1 } label: {
-                    Image(systemName: "chevron.left")
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(yearPage == 0)
-                .opacity(yearPage == 0 ? 0.35 : 1)
-                .help("上一页")
-                Spacer()
+            HStack(spacing: 4) {
                 Text("选择年份")
-                    .font(.system(size: 12, weight: .semibold))
-                Spacer()
-                Button { yearPage += 1 } label: {
-                    Image(systemName: "chevron.right")
-                        .frame(width: 20, height: 20)
-                        .contentShape(Rectangle())
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 4)
+                PanelIconButton(icon: "chevron.left", help: "上一页", disabled: yearPage == 0) {
+                    yearPage -= 1
                 }
-                .buttonStyle(.plain)
-                .disabled(pageEnd >= lastYear)
-                .opacity(pageEnd >= lastYear ? 0.35 : 1)
-                .help("下一页")
+                PanelIconButton(icon: "chevron.right", help: "下一页", disabled: pageEnd >= lastYear) {
+                    yearPage += 1
+                }
+                PanelIconButton(icon: "xmark", help: "关闭") { activePanel = nil }
             }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(pageStart...pageEnd, id: \.self) { year in
-                    selectionButton(String(year), selected: year == model.year) {
+                    PanelSelectionButton(title: String(year), selected: year == model.year) {
                         model.setYear(year)
                         activePanel = nil
                     }
@@ -542,11 +512,17 @@ struct CalendarView: View {
     private var monthPickerPanel: some View {
         let columns = Array(repeating: GridItem(.flexible(), spacing: 4), count: 4)
         return VStack(spacing: 8) {
-            Text("选择月份")
-                .font(.system(size: 12, weight: .semibold))
+            HStack(spacing: 4) {
+                Text("选择月份")
+                    .font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 4)
+                PanelIconButton(icon: "xmark", help: "关闭") { activePanel = nil }
+            }
+            .padding(.horizontal, 4)
+            .padding(.bottom, 2)
             LazyVGrid(columns: columns, spacing: 4) {
                 ForEach(1...12, id: \.self) { month in
-                    selectionButton("\(month) 月", selected: month == model.month) {
+                    PanelSelectionButton(title: "\(month) 月", selected: month == model.month) {
                         model.setMonth(month)
                         activePanel = nil
                     }
@@ -555,21 +531,6 @@ struct CalendarView: View {
         }
         .padding(10)
         .frame(width: 212)
-    }
-
-    private func selectionButton(_ title: String, selected: Bool,
-                                 action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .frame(maxWidth: .infinity)
-                .frame(height: 24)
-                .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Palette.selected : Palette.panel))
-                .overlay(RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(selected ? Palette.accent.opacity(0.7) : .clear))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
     }
 
     private func togglePanel(_ panel: CalendarPanel) {
@@ -582,6 +543,161 @@ struct CalendarView: View {
             }
             activePanel = panel
         }
+    }
+}
+
+/// 内嵌面板头部的图标按钮：统一尺寸、圆角和悬停背景
+struct PanelIconButton: View {
+    let icon: String
+    let help: String
+    let disabled: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    init(icon: String, help: String, disabled: Bool = false, action: @escaping () -> Void) {
+        self.icon = icon
+        self.help = help
+        self.disabled = disabled
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 11, weight: .semibold))
+                .frame(width: 20, height: 20)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(hovered && !disabled ? Palette.hovered : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+        .onHover { hovered = $0 }
+        .help(help)
+        .accessibilityLabel(help)
+    }
+}
+
+/// 内嵌面板的选中格按钮：统一字号、高度、选中态和悬停态
+struct PanelSelectionButton: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    init(title: String, selected: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.selected = selected
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .background(RoundedRectangle(cornerRadius: 5)
+                    .fill(selected ? Palette.selected : hovered ? Palette.hovered : Palette.panel))
+                .overlay(RoundedRectangle(cornerRadius: 5)
+                    .strokeBorder(selected ? Palette.accent.opacity(0.7) : .clear))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
+/// 底部栏的年份 / 月份选择按钮
+private struct SelectorButton: View {
+    let title: String
+    let width: CGFloat
+    let help: String
+    let active: Bool
+    let action: () -> Void
+    @State private var hovered = false
+
+    init(title: String, width: CGFloat, help: String, active: Bool, action: @escaping () -> Void) {
+        self.title = title
+        self.width = width
+        self.help = help
+        self.active = active
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.system(size: 8, weight: .semibold))
+                    .foregroundStyle(Palette.secondaryText)
+            }
+            .padding(.horizontal, 5)
+            .frame(width: width, height: 24)
+            .background(RoundedRectangle(cornerRadius: 5)
+                .fill(active ? Palette.selected : hovered ? Palette.hovered : Palette.panel))
+            .overlay(RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(active ? Palette.accent.opacity(0.7)
+                    : Palette.secondaryText.opacity(hovered ? 0.35 : 0.2)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help(help)
+    }
+}
+
+/// 底部栏的导航按钮（上一年 / 上月 / 下月 / 下一年 / 今日）
+private struct BottomBarButton: View {
+    let title: String
+    let icon: String
+    let trailing: Bool
+    let help: String
+    let action: () -> Void
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovered = false
+
+    init(title: String, icon: String, trailing: Bool, help: String, action: @escaping () -> Void) {
+        self.title = title
+        self.icon = icon
+        self.trailing = trailing
+        self.help = help
+        self.action = action
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 1) {
+                if !trailing {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 12))
+                if trailing {
+                    Image(systemName: icon)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+            }
+            .padding(.horizontal, 6)
+            .frame(height: 24)
+            .background(RoundedRectangle(cornerRadius: 5)
+                .fill(hovered && isEnabled ? Palette.hovered : Palette.panel))
+            .overlay(RoundedRectangle(cornerRadius: 5)
+                .strokeBorder(Palette.secondaryText.opacity(hovered && isEnabled ? 0.35 : 0.2)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .opacity(isEnabled ? 1 : 0.35)
+        .onHover { hovered = $0 }
+        .help(help)
     }
 }
 
